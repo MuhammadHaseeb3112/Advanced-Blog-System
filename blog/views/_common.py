@@ -14,7 +14,7 @@ from django.shortcuts import (
 
 
 from django.contrib import messages
-from django.core.cache import cache
+from blog.cache import bump_content_version
 
 
 
@@ -26,12 +26,8 @@ from django.core.cache import cache
 
 def clear_blog_cache():
 
-    cache.clear()
-
-    print(
-        'BLOG CACHE CLEARED 🚀'
-    )
-
+    # Versioned keys (blog/cache.py) instead of flushing all of Redis.
+    bump_content_version()
 
 
 # =========================================

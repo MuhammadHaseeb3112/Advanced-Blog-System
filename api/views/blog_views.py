@@ -1,6 +1,8 @@
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 from django.core.cache import cache
+
+from blog.cache import content_cache_key
 from rest_framework.views import APIView
 from django.db.models import Sum, Count
 from rest_framework.decorators import action
@@ -15,8 +17,6 @@ from django_filters.rest_framework import (
 
 from rest_framework import (
 
-    filters,
-    status,
     viewsets,
 
 )
@@ -72,9 +72,9 @@ from api.filters.blog_filters import (
     BlogPostFilter
 )
 
+from api.filters.search import FullTextSearchFilter, SearchAwareOrderingFilter
 
-from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticatedOrReadOnly
+
 
 from accounts.models import CustomUser
 
@@ -104,13 +104,19 @@ class AuthorProfileAPIView(APIView):
 
             }, status=404)
 
-        posts = BlogPost.objects.filter(
-            author=author,
-            status='published'
+        posts = BlogPost.objects.published().filter(
+            author=author
         )
+        totals = posts.aggregate(count=Count('id'), total=Sum('views'))
 
+        paginator = CustomPagination()
+        page = paginator.paginate_queryset(
+            posts.with_card_stats().order_by('-created_at', '-id'),
+            request,
+            view=self,
+        )
         serializer = BlogListSerializer(
-            posts,
+            page,
             many=True,
             context={
                 'request': request
@@ -125,11 +131,13 @@ class AuthorProfileAPIView(APIView):
                 author
             ).data,
 
-            "posts_count": posts.count(),
+            "posts_count": totals['count'],
 
-            "total_views": posts.aggregate(
-                total=Sum('views')
-            )['total'] or 0,
+            "total_views": totals['total'] or 0,
+
+            "next": paginator.get_next_link(),
+
+            "previous": paginator.get_previous_link(),
 
             "posts": serializer.data
 
@@ -150,8 +158,8 @@ class BlogPostViewSet(
     filter_backends = [
 
         DjangoFilterBackend,
-        filters.SearchFilter,
-        filters.OrderingFilter,
+        FullTextSearchFilter,
+        SearchAwareOrderingFilter,
 
     ]
 
@@ -208,6 +216,13 @@ class BlogPostViewSet(
 
             ]
 
+        # Extra actions that set their own permission_classes
+        # (like, bookmark, bookmarks, liked_posts, my_stats).
+        action_handler = getattr(self, self.action, None) if self.action else None
+        action_permissions = getattr(action_handler, 'kwargs', {}).get('permission_classes')
+        if action_permissions:
+            return [permission() for permission in action_permissions]
+
         # READ ONLY
         return [
 
@@ -217,14 +232,21 @@ class BlogPostViewSet(
 
     def get_queryset(self):
 
-        return BlogPost.objects.select_related(
+        if self.action == 'list':
+            # Lists need only counts, computed in SQL (see with_card_stats).
+            return BlogPost.objects.with_card_stats().filter(
+                self._visible_posts_filter()
+            )
 
-            'author',
-            'category',
+        if self.action in ('like', 'bookmark', 'related', 'update', 'partial_update', 'destroy'):
+            # These only need the post itself.
+            return BlogPost.objects.select_related('author').filter(
+                self._visible_posts_filter()
+            )
 
-        ).prefetch_related(
-
-            'tags',
+        # Detail: counts from SQL, comments with their authors; likes and
+        # bookmarks are not loaded row by row (is_liked is one EXISTS).
+        return BlogPost.objects.with_card_stats(bookmarks=True).prefetch_related(
 
             Prefetch(
                 'comments',
@@ -232,9 +254,6 @@ class BlogPostViewSet(
                     'author'
                 )
             ),
-
-            'likes',
-            'bookmarks',
 
         ).filter(
             self._visible_posts_filter()
@@ -281,21 +300,15 @@ class BlogPostViewSet(
 
     def perform_create(self, serializer):
 
-        cache.delete("trending_posts")
-
         serializer.save(
             author=self.request.user
     )
 
     def perform_update(self, serializer):
 
-        cache.delete("trending_posts")
-
         serializer.save()
     
     def perform_destroy(self, instance):
-
-        cache.delete("trending_posts")
 
         instance.delete()
 
@@ -312,9 +325,9 @@ class BlogPostViewSet(
 
         instance = self.get_object()
 
+        # A plain UPDATE: saving the post would invalidate every cache.
+        BlogPost.objects.filter(pk=instance.pk).update(views=F('views') + 1)
         instance.views += 1
-
-        instance.save()
 
         serializer = self.get_serializer(
             instance
@@ -438,10 +451,8 @@ class BlogPostViewSet(
 )
     def trending(self, request):
 
-        posts = BlogPost.objects.filter(
-            status='published'
-        ).order_by(
-            '-views'
+        posts = BlogPost.objects.published().with_card_stats().order_by(
+            '-views', '-created_at'
         )[:5]
 
         serializer = BlogListSerializer(
@@ -453,13 +464,10 @@ class BlogPostViewSet(
         )
 
         return Response({
-
             'success': True,
             'count': len(serializer.data),
             'results': serializer.data
-
         })
-
 
 
     @action(
@@ -468,26 +476,24 @@ class BlogPostViewSet(
     )
     def most_viewed(self, request):
 
-        cache_key = "most_viewed_posts"
-
+        cache_key = content_cache_key("api:most_viewed")
         cached_data = cache.get(cache_key)
 
-        if cached_data:
+        if cached_data is not None:
             return Response({
                 "cached": True,
                 "results": cached_data
             })
 
-        posts = BlogPost.objects.filter(
-            status="published"
-        ).order_by("-views")[:10]
+        posts = BlogPost.objects.published().with_card_stats().order_by(
+            "-views", "-created_at"
+        )[:10]
 
-        serializer = BlogListSerializer(
+        data = BlogListSerializer(
             posts,
-            many=True
-        )
-
-        data = serializer.data
+            many=True,
+            context={'request': request}
+        ).data
 
         cache.set(
             cache_key,
@@ -507,18 +513,15 @@ class BlogPostViewSet(
     )
     def recommended(self, request):
 
-        posts = BlogPost.objects.filter(
-        status='published'
-).annotate(
-        likes_count=Count('likes')
-).order_by(
-        '-likes_count',
-        '-views'
-)[:10]
+        posts = BlogPost.objects.published().with_card_stats().order_by(
+            '-likes_count',
+            '-views'
+        )[:10]
 
         serializer = BlogListSerializer(
             posts,
-            many=True
+            many=True,
+            context={'request': request}
         )
 
         return Response(serializer.data)
@@ -592,16 +595,11 @@ class BlogPostViewSet(
     )
     def bookmarks(self, request):
 
-        posts = BlogPost.objects.filter(
+        posts = BlogPost.objects.with_card_stats().filter(
             bookmarks=request.user
-        )
+        ).order_by('-created_at', '-id')
 
-        serializer = BlogListSerializer(
-            posts,
-            many=True
-        )
-
-        return Response(serializer.data)
+        return self._paginated(posts)
 
 
     @action(
@@ -611,17 +609,20 @@ class BlogPostViewSet(
     )
     def liked_posts(self, request):
 
-        posts = BlogPost.objects.filter(
+        posts = BlogPost.objects.with_card_stats().filter(
             likes=request.user
-        )
+        ).order_by('-created_at', '-id')
 
+        return self._paginated(posts)
+
+    def _paginated(self, queryset):
+        page = self.paginate_queryset(queryset)
         serializer = BlogListSerializer(
-            posts,
-            many=True
+            page,
+            many=True,
+            context={'request': self.request}
         )
-
-        return Response(serializer.data)
-    
+        return self.get_paginated_response(serializer.data)
 
 
     @action(
@@ -630,9 +631,9 @@ class BlogPostViewSet(
 )
     def featured(self, request):
 
-        posts = BlogPost.objects.filter(
-        status='published'
-    ).order_by('-views')[:5]
+        posts = BlogPost.objects.published().with_card_stats().order_by(
+            '-views', '-created_at'
+        )[:5]
 
         serializer = BlogListSerializer(
         posts,
@@ -645,7 +646,6 @@ class BlogPostViewSet(
         "count": len(serializer.data),
         "results": serializer.data
     })
-    
 
 
     @action(
@@ -658,12 +658,7 @@ class BlogPostViewSet(
 
         post = self.get_object()
 
-        posts = BlogPost.objects.filter(
-            category=post.category,
-            status='published'
-        ).exclude(
-            id=post.id
-        )[:5]
+        posts = BlogPost.objects.related_to(post)[:5]
 
         serializer = BlogListSerializer(
             posts,
@@ -674,23 +669,25 @@ class BlogPostViewSet(
         )
 
         return Response({
-
             "success": True,
             "count": len(serializer.data),
             "results": serializer.data
-
         })
 
 
-    
-
     def list(self, request, *args, **kwargs):
 
-        cache_key = f"blogs_{request.get_full_path()}"
+        # Only anonymous lists are shared: signed-in users can also see
+        # their own drafts (and admins every draft), so theirs are never
+        # cached. The key carries the content version, so any write to
+        # posts, comments, likes, categories or tags invalidates it.
+        if request.user.is_authenticated:
+            return super().list(request, *args, **kwargs)
 
+        cache_key = content_cache_key("api:blogs", request.get_full_path())
         cached_data = cache.get(cache_key)
 
-        if cached_data:
+        if cached_data is not None:
             return Response(cached_data)
 
         response = super().list(
@@ -699,10 +696,11 @@ class BlogPostViewSet(
             **kwargs
         )
 
+        # Short: like and comment counts in the list are not invalidated.
         cache.set(
             cache_key,
             response.data,
-            timeout=60 * 15
+            timeout=60 * 2
         )
 
         return response
@@ -738,7 +736,6 @@ class CommentViewSet(
 
     def perform_create(self, serializer):
 
-        print(serializer.validated_data)
 
         serializer.save(
         author=self.request.user
@@ -756,7 +753,7 @@ class CategoryViewSet(
     viewsets.ModelViewSet
 ):
 
-    queryset = Category.objects.all()
+    queryset = Category.objects.order_by('name')
 
     serializer_class = CategorySerializer
 
@@ -788,19 +785,16 @@ class CategoryViewSet(
 
     def perform_create(self, serializer):
 
-        cache.delete("categories")
 
         serializer.save()
 
     def perform_update(self, serializer):
 
-        cache.delete("categories")
 
         serializer.save()
 
     def perform_destroy(self, instance):
 
-        cache.delete("categories")
 
         instance.delete()
 
@@ -808,11 +802,11 @@ class CategoryViewSet(
 
     def list(self, request, *args, **kwargs):
 
-        cache_key = "categories"
+        cache_key = content_cache_key("api:categories", request.get_full_path())
 
         cached_data = cache.get(cache_key)
 
-        if cached_data:
+        if cached_data is not None:
             return Response(cached_data)
 
         response = super().list(
@@ -838,7 +832,7 @@ class TagViewSet(
     viewsets.ModelViewSet
 ):
 
-    queryset = Tag.objects.all()
+    queryset = Tag.objects.order_by('name')
 
     serializer_class = TagSerializer
 
@@ -871,19 +865,16 @@ class TagViewSet(
 
     def perform_create(self, serializer):
 
-        cache.delete("tags")
 
         serializer.save()
     
     def perform_update(self, serializer):
 
-        cache.delete("tags")
 
         serializer.save()
 
     def perform_destroy(self, instance):
 
-        cache.delete("tags")
 
         instance.delete()
 
@@ -891,11 +882,11 @@ class TagViewSet(
 
     def list(self, request, *args, **kwargs):
 
-        cache_key = "tags"
+        cache_key = content_cache_key("api:tags", request.get_full_path())
 
         cached_data = cache.get(cache_key)
 
-        if cached_data:
+        if cached_data is not None:
             return Response(cached_data)
 
         response = super().list(

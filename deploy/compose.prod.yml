@@ -25,6 +25,7 @@ x-app: &app
     SERVE_MEDIA: "True"
   volumes:
     - media_data:/app/media
+    - static_data:/app/staticfiles
   depends_on:
     blog-db:
       condition: service_healthy
@@ -64,6 +65,8 @@ services:
     environment:
       <<: *app-env
       RUN_MIGRATIONS: "1"
+      # Gunicorn workers: 2 x CPU + 1, at most 4 (gunicorn.conf.py).
+      WEB_MAX_WORKERS: "4"
     healthcheck:
       test: ["CMD", "python", "-c",
              "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/health/', timeout=5).status == 200 else 1)"]
@@ -71,7 +74,7 @@ services:
       timeout: 10s
       retries: 5
       start_period: 60s
-    mem_limit: 512m
+    mem_limit: 768m
     networks:
       - default
       - edge
@@ -99,4 +102,9 @@ networks:
 
 volumes:
   postgres_data:
+  # Fixed names so the Caddy stack can mount them read-only and serve
+  # /static/ and /media/ itself (deploy/DEPLOY.md). media keeps its old name.
   media_data:
+    name: blog_media_data
+  static_data:
+    name: blog_static_files

@@ -21,6 +21,10 @@ from django.core.validators import (
 
 from accounts.models import CustomUser
 
+from django.contrib.postgres.indexes import GinIndex
+
+from django.contrib.postgres.search import SearchVectorField
+
 from .managers import BlogPostManager
 
 
@@ -136,6 +140,29 @@ class BlogPost(models.Model):
 
     )
 
+    # Size of the cover, filled with its WebP copies (blog/images.py) and
+    # used for width/height on <img>. Not an ImageField width_field: that
+    # would open the file every time a post is loaded.
+    featured_image_width = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        editable=False
+    )
+
+    featured_image_height = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        editable=False
+    )
+
+    # WebP copies of the cover (blog/images.py):
+    # {"source": cover name, "sizes": [[width, height, storage name], ...]}
+    image_renditions = models.JSONField(
+        default=dict,
+        blank=True,
+        editable=False
+    )
+
     short_description = models.TextField(
 
         blank=True,
@@ -230,13 +257,62 @@ class BlogPost(models.Model):
         auto_now=True
     )
 
+    # Full-text search document, filled by a database trigger from title,
+    # short_description and content (see migration 0009). Not edited here.
+    search_document = SearchVectorField(
+        null=True,
+        editable=False
+    )
+
     class Meta:
 
         ordering = ['-created_at']
 
+        # For the published() filter, list ordering, API filters and
+        # ordering (?ordering=views/title/created_at, ?author=&status=),
+        # and full-text search.
+        indexes = [
+            models.Index(fields=['status', 'publish_at'], name='post_status_publish_idx'),
+            models.Index(fields=['-created_at'], name='post_created_idx'),
+            models.Index(fields=['-views'], name='post_views_idx'),
+            models.Index(fields=['title'], name='post_title_idx'),
+            models.Index(fields=['author', 'status'], name='post_author_status_idx'),
+            GinIndex(fields=['search_document'], name='post_search_gin'),
+        ]
+
     def __str__(self):
 
         return self.title
+
+    # Counts for templates: use the SQL annotation from with_card_stats()
+    # when the queryset has it, otherwise count (one query each).
+
+    @property
+    def like_total(self):
+        value = getattr(self, "likes_count", None)
+        return self.likes.count() if value is None else value
+
+    @property
+    def comment_total(self):
+        value = getattr(self, "comments_count", None)
+        return self.comments.count() if value is None else value
+
+    @property
+    def bookmark_total(self):
+        value = getattr(self, "bookmarks_count", None)
+        return self.bookmarks.count() if value is None else value
+
+    @property
+    def rating(self):
+        value = getattr(self, "average_rating", None)
+        if value is None:
+            value = self.comments.aggregate(a=Avg("rating"))["a"] or 0
+        return round(float(value), 1)
+
+    def get_absolute_url(self):
+        from django.urls import reverse
+
+        return reverse("blog_detail", kwargs={"slug": self.slug})
 
 
     # =====================================
@@ -375,6 +451,10 @@ class Comment(models.Model):
 
         ordering = ['-created_at']
 
+        indexes = [
+            models.Index(fields=['post', '-created_at'], name='comment_post_created_idx'),
+        ]
+
     def __str__(self):
 
         return f"{self.author} - {self.post}"
@@ -443,6 +523,10 @@ class Notification(models.Model):
     class Meta:
 
         ordering = ['-created_at']
+
+        indexes = [
+            models.Index(fields=['receiver', 'is_read', '-created_at'], name='notif_receiver_idx'),
+        ]
 
     def __str__(self):
 

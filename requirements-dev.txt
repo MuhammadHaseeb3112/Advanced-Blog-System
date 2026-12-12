@@ -1,0 +1,5 @@
+# Development and CI tools. Not installed in the Docker image.
+#   pip install -r requirements.txt -r requirements-dev.txt
+django-debug-toolbar==9.0.0
+ruff==0.14.10
+pip-audit==2.10.1

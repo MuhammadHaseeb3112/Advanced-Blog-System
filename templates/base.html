@@ -21,9 +21,13 @@
     <meta property="og:description" content="{% block og_description %}Practical articles on Django, APIs, DevOps and frontend. Live likes, comments and notifications over WebSockets.{% endblock %}">
     <meta property="og:url" content="{{ request.build_absolute_uri }}">
     <meta property="og:image" content="{% block og_image %}{{ request.scheme }}://{{ request.get_host }}{% static 'brand/og-default.jpg' %}{% endblock %}">
-    <meta property="og:image:width" content="1200">
-    <meta property="og:image:height" content="630">
+    <meta property="og:image:width" content="{% block og_image_width %}1200{% endblock %}">
+    <meta property="og:image:height" content="{% block og_image_height %}630{% endblock %}">
+    <meta property="og:image:alt" content="{% block og_image_alt %}MHBlogs{% endblock %}">
     <meta name="twitter:card" content="summary_large_image">
+    {% block og_extra %}{% endblock %}
+    <link rel="alternate" type="application/rss+xml" title="MHBlogs (RSS)" href="{% url 'feed_rss' %}">
+    <link rel="alternate" type="application/atom+xml" title="MHBlogs (Atom)" href="{% url 'feed_atom' %}">
     {% block canonical %}{% endblock %}
     {% block structured_data %}{% endblock %}
 
@@ -45,6 +49,16 @@
             }
         })();
     </script>
+    <script src="{% static 'js/realtime.js' %}"></script>
+    {% if sentry_loader_url %}
+    <script nonce="{{ csp_nonce }}">
+        window.sentryOnLoad = function () {
+            Sentry.init({ environment: "production" });
+            Sentry.setTag("request_id", "{{ request_id|escapejs }}");
+        };
+    </script>
+    <script src="{{ sentry_loader_url }}" crossorigin="anonymous"></script>
+    {% endif %}
     <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"></noscript>
 
     <style>
@@ -1001,11 +1015,7 @@
 
 
     const blogSocket =
-        new WebSocket(
-
-            `${protocol}://${window.location.host}/ws/blog/${blogId}/`
-
-        );
+        openLiveSocket(`/ws/blog/${blogId}/`);
 
 
 
@@ -1111,11 +1121,7 @@
     // =====================================
 
     const notificationSocket =
-        new WebSocket(
-
-            `${protocol}://${window.location.host}/ws/notifications/`
-
-        );
+        openLiveSocket(`/ws/notifications/`);
 
 
 

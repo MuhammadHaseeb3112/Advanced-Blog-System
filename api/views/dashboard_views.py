@@ -1,4 +1,5 @@
-from django.db.models import Sum, Count
+from django.core.cache import cache
+from django.db.models import Sum
 
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -27,32 +28,23 @@ class DashboardAPIView(APIView):
 
     def get(self, request):
 
-        data = {
+        # Platform totals change slowly; one shared copy for 5 minutes.
+        data = cache.get("api:dashboard_totals")
 
-            "total_users":
-                CustomUser.objects.count(),
-
-            "total_posts":
-                BlogPost.objects.count(),
-
-            "total_comments":
-                Comment.objects.count(),
-
-            "total_categories":
-                Category.objects.count(),
-
-            "total_tags":
-                Tag.objects.count(),
-
-            "total_views":
-                BlogPost.objects.aggregate(
+        if data is None:
+            data = {
+                "total_users": CustomUser.objects.count(),
+                "total_posts": BlogPost.objects.count(),
+                "total_comments": Comment.objects.count(),
+                "total_categories": Category.objects.count(),
+                "total_tags": Tag.objects.count(),
+                "total_views": BlogPost.objects.aggregate(
                     total=Sum('views')
                 )['total'] or 0,
-        }
+            }
+            cache.set("api:dashboard_totals", data, timeout=60 * 5)
 
         return Response(data)
-    
-
 
 
 class MyPostsAPIView(ListAPIView):
@@ -65,14 +57,9 @@ class MyPostsAPIView(ListAPIView):
 
         return (
             BlogPost.objects
+            .with_card_stats()
             .filter(author=self.request.user)
-            .select_related(
-                'author',
-                'category'
-            )
-            .prefetch_related(
-                'tags'
-            )
+            .order_by('-created_at', '-id')
         )
     
 class DraftPostsAPIView(ListAPIView):
@@ -85,17 +72,12 @@ class DraftPostsAPIView(ListAPIView):
 
         return (
             BlogPost.objects
+            .with_card_stats()
             .filter(
                 author=self.request.user,
                 status='draft'
             )
-            .select_related(
-                'author',
-                'category'
-            )
-            .prefetch_related(
-                'tags'
-            )
+            .order_by('-created_at', '-id')
         )
     
 class PublishedPostsAPIView(ListAPIView):
@@ -108,17 +90,12 @@ class PublishedPostsAPIView(ListAPIView):
 
         return (
             BlogPost.objects
+            .with_card_stats()
             .filter(
                 author=self.request.user,
                 status='published'
             )
-            .select_related(
-                'author',
-                'category'
-            )
-            .prefetch_related(
-                'tags'
-            )
+            .order_by('-created_at', '-id')
         )
     
 
@@ -133,14 +110,9 @@ class BookmarkedPostsAPIView(ListAPIView):
 
     def get_queryset(self):
 
-        return BlogPost.objects.filter(
+        return BlogPost.objects.with_card_stats().filter(
             bookmarks=self.request.user
-        ).select_related(
-            'author',
-            'category'
-        ).prefetch_related(
-            'tags'
-        )
+        ).order_by('-created_at', '-id')
     
 
 class LikedPostsAPIView(ListAPIView):
@@ -153,14 +125,9 @@ class LikedPostsAPIView(ListAPIView):
 
     def get_queryset(self):
 
-        return BlogPost.objects.filter(
+        return BlogPost.objects.with_card_stats().filter(
             likes=self.request.user
-        ).select_related(
-            'author',
-            'category'
-        ).prefetch_related(
-            'tags'
-        )
+        ).order_by('-created_at', '-id')
     
 
 
@@ -197,10 +164,9 @@ class AnalyticsAPIView(APIView):
                 )['total'] or 0,
 
             "total_likes":
-                sum(
-                    post.likes.count()
-                    for post in user_posts
-                ),
+                BlogPost.likes.through.objects.filter(
+                    blogpost__author=request.user
+                ).count(),
 
             "total_comments":
                 Comment.objects.filter(
@@ -208,12 +174,10 @@ class AnalyticsAPIView(APIView):
                 ).count(),
 
             "total_bookmarks":
-                sum(
-                    post.bookmarks.count()
-                    for post in user_posts
-                ),
+                BlogPost.bookmarks.through.objects.filter(
+                    blogpost__author=request.user
+                ).count(),
 
-        
         }
 
         return Response(data)

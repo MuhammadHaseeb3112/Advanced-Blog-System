@@ -15,6 +15,8 @@ from django.contrib.auth.decorators import (
 
 
 
+from django.db.models import Count
+
 from accounts.models import CustomUser
 
 from django.contrib.admin.views.decorators import staff_member_required
@@ -37,7 +39,10 @@ def manage_users(request):
             'dashboard'
         )
 
-    users = CustomUser.objects.all().order_by(
+    # Post counts in the same query instead of one COUNT per user.
+    users = CustomUser.objects.annotate(
+        post_total=Count('posts')
+    ).order_by(
         '-date_joined'
     )
 

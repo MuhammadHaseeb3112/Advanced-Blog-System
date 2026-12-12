@@ -32,7 +32,6 @@ from django.template.loader import render_to_string
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 
-from ._common import clear_blog_cache
 
 
 @login_required
@@ -75,7 +74,6 @@ def bookmark_post(request, slug):
         bookmarked = True
 
 
-    clear_blog_cache()
 
     # =====================================
     # REALTIME BOOKMARK UPDATE
@@ -225,7 +223,6 @@ def like_post(request, slug):
 
             )
 
-    clear_blog_cache()
 
     # =====================================
     # REALTIME LIKE UPDATE
@@ -328,7 +325,6 @@ def add_comment(request, slug):
 
     )
 
-    clear_blog_cache()
 
     # =====================================
     # CHANNEL LAYER

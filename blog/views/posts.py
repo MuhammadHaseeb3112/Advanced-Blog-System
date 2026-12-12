@@ -1,4 +1,10 @@
 """Public post pages: list with search, detail, category and tag pages."""
+from django.core.cache import cache
+from django.db.models import F, Prefetch
+from django.utils.functional import SimpleLazyObject
+
+from blog.cache import content_cache_key, content_version
+from blog.models import Comment
 from django.shortcuts import (
 
     render,
@@ -31,9 +37,7 @@ from blog.models import (
 
 
 
-from django.core.cache import cache
 
-from django.db.models import F
 
 
 
@@ -53,228 +57,51 @@ class BlogListView(
 
     def get_queryset(self):
 
-        # =====================================
-        # REQUEST PARAMETERS
-        # =====================================
+        search = self.request.GET.get('search', '').strip()
+        category = self.request.GET.get('category', '').strip()
+        tag = self.request.GET.get('tag', '').strip()
 
-        search = self.request.GET.get(
-            'search',
-            ''
-        ).strip()
-
-        category = self.request.GET.get(
-            'category',
-            ''
-        ).strip()
-
-        tag = self.request.GET.get(
-            'tag',
-            ''
-        ).strip()
-
-        page = self.request.GET.get(
-            'page',
-            1
-        )
-
-        # =====================================
-        # UNIQUE CACHE KEY
-        # =====================================
-
-        cache_key = (
-
-            f'blog_list_'
-
-            f'{search}_'
-
-            f'{category}_'
-
-            f'{tag}_'
-
-            f'page_{page}'
-
-        )
-
-        # =====================================
-        # CHECK REDIS CACHE
-        # =====================================
-
-        cached_queryset = cache.get(
-            cache_key
-        )
-
-        if cached_queryset:
-
-            print(
-                'CACHE HIT 🚀'
-            )
-
-            return cached_queryset
-
-        print(
-            'DATABASE HIT 🔥'
-        )
-
-        # =====================================
-        # BASE QUERYSET
-        # =====================================
-
-        queryset = BlogPost.objects.published(
-        ).optimized(
-        ).with_likes_count(
-        ).with_comments_count(
-        ).with_average_rating()
-
-        # =====================================
-        # GLOBAL SEARCH
-        # =====================================
-
-        if search:
-
-            queryset = queryset.search(
-                search
-            )
-
-        # =====================================
-        # CATEGORY FILTER
-        # =====================================
+        # Counts come from SQL subqueries (with_card_stats), tags from one
+        # prefetch query. Querysets are lazy: when the cached results grid
+        # is used, only the COUNT for the pager runs.
+        queryset = BlogPost.objects.published().with_card_stats()
 
         if category:
-
-            queryset = queryset.by_category(
-                category
-            )
-
-        # =====================================
-        # TAG FILTER
-        # =====================================
+            queryset = queryset.by_category(category)
 
         if tag:
+            queryset = queryset.by_tag(tag)
 
-            queryset = queryset.by_tag(
-                tag
-            )
+        if search:
+            # Full-text search, ordered by relevance.
+            return queryset.search(search)
 
-        queryset = queryset.distinct().order_by(
-    '-created_at'
-)
-
-        # =====================================
-        # SAVE QUERYSET TO REDIS
-        # =====================================
-
-        cache.set(
-
-            cache_key,
-
-            queryset,
-
-            timeout=60 * 5
-
-        )
-
-        return queryset
-
-    # =========================================
-    # CONTEXT
-    # =========================================
+        return queryset.order_by('-created_at', '-id')
 
     def get_context_data(self, **kwargs):
 
-        context = super().get_context_data(
-            **kwargs
-        )
+        context = super().get_context_data(**kwargs)
 
-        # =====================================
-        # CACHED CATEGORIES
-        # =====================================
-
-        categories = cache.get(
-            'all_categories'
-        )
-
-        if not categories:
-
-            print(
-                'CATEGORIES DB HIT 🔥'
-            )
-
-            categories = Category.objects.all()
-
-            cache.set(
-
-                'all_categories',
-
-                categories,
-
-                timeout=60 * 30
-
-            )
-
-        else:
-
-            print(
-                'CATEGORIES CACHE HIT 🚀'
-            )
-
-        # =====================================
-        # CACHED TAGS
-        # =====================================
-
-        tags = cache.get(
-            'all_tags'
-        )
-
-        if not tags:
-
-            print(
-                'TAGS DB HIT 🔥'
-            )
-
-            tags = Tag.objects.all()
-
-            cache.set(
-
-                'all_tags',
-
-                tags,
-
-                timeout=60 * 30
-
-            )
-
-        else:
-
-            print(
-                'TAGS CACHE HIT 🚀'
-            )
-
-        # =====================================
-        # CONTEXT DATA
-        # =====================================
-
-        context['categories'] = categories
-
-        context['tags'] = tags
-
-        context['search_query'] = self.request.GET.get(
-            'search',
-            ''
-        )
-
-        context['selected_category'] = self.request.GET.get(
-            'category',
-            ''
-        )
-
-        context['selected_tag'] = self.request.GET.get(
-            'tag',
-            ''
-        )
-
-        context['results_count'] = self.get_queryset().count()
+        context['categories'] = _cached_names(Category, 'categories')
+        context['tags'] = _cached_names(Tag, 'tags')
+        context['search_query'] = self.request.GET.get('search', '')
+        context['selected_category'] = self.request.GET.get('category', '')
+        context['selected_tag'] = self.request.GET.get('tag', '')
+        context['results_count'] = context['paginator'].count
+        # Key for the {% cache %} fragment around the results grid.
+        context['content_version'] = content_version()
 
         return context
+
+
+def _cached_names(model, name):
+    """All categories or tags as a list, cached until content changes."""
+    key = content_cache_key(f"html:{name}")
+    items = cache.get(key)
+    if items is None:
+        items = list(model.objects.order_by('name'))
+        cache.set(key, items, timeout=60 * 60)
+    return items
 
 
 # =========================================
@@ -282,9 +109,7 @@ class BlogListView(
 # =========================================
 
 class BlogDetailView(
-
     DetailView
-
 ):
 
     model = BlogPost
@@ -297,17 +122,16 @@ class BlogDetailView(
 
     slug_url_kwarg = 'slug'
 
-    # =====================================
-    # QUERYSET
-    # =====================================
-
     def get_queryset(self):
 
-        return BlogPost.objects.published(
-
-        ).optimized(
-
-        ).with_average_rating()
+        return BlogPost.objects.published().with_card_stats(
+            bookmarks=True
+        ).prefetch_related(
+            Prefetch(
+                'comments',
+                queryset=Comment.objects.select_related('author').order_by('-created_at'),
+            )
+        )
 
     # =====================================
     # UNIQUE VIEW COUNTER
@@ -315,85 +139,44 @@ class BlogDetailView(
 
     def get_object(self, queryset=None):
 
-        obj = super().get_object(
-            queryset
-        )
+        obj = super().get_object(queryset)
 
-        viewed_posts = self.request.session.get(
-
-            'viewed_posts',
-
-            []
-
-        )
+        viewed_posts = self.request.session.get('viewed_posts', [])
 
         if obj.id not in viewed_posts:
 
-            BlogPost.objects.filter(
+            BlogPost.objects.filter(id=obj.id).update(views=F('views') + 1)
+            # Show the new count without reloading the whole post.
+            obj.views += 1
 
-                id=obj.id
-
-            ).update(
-
-                views=F('views') + 1
-
-            )
-
-            viewed_posts.append(
-                obj.id
-            )
-
-            self.request.session[
-                'viewed_posts'
-            ] = viewed_posts
-
-            print(
-                'UNIQUE VIEW COUNTED 🚀'
-            )
-
-        else:
-
-            print(
-                'DUPLICATE VIEW BLOCKED 🚫'
-            )
-
-        obj.refresh_from_db()
+            viewed_posts.append(obj.id)
+            self.request.session['viewed_posts'] = viewed_posts[-200:]
 
         return obj
 
     # =====================================
-    # RECOMMENDED POSTS
+    # RELATED POSTS
     # =====================================
 
     def get_context_data(self, **kwargs):
 
-        context = super().get_context_data(
-            **kwargs
-        )
+        context = super().get_context_data(**kwargs)
 
-        related_posts = BlogPost.objects.recommended(
+        post = self.object
 
-            self.object
+        def related():
+            # Only runs when the cached related-posts fragment is missing.
+            posts = list(BlogPost.objects.related_to(post)[:4])
+            if not posts:
+                posts = list(BlogPost.objects.published().exclude(pk=post.pk)
+                             .with_card_stats().order_by('-views')[:4])
+            return posts
 
-        )[:4]
-
-        # =================================
-        # FALLBACK TO TRENDING
-        # =================================
-
-        if not related_posts.exists():
-
-            related_posts = BlogPost.objects.trending(
-
-            ).exclude(
-
-                id=self.object.id
-
-            )[:4]
-
-        context['related_posts'] = related_posts
+        context['related_posts'] = SimpleLazyObject(related)
+        context['content_version'] = content_version()
 
         return context
+
 
 # =========================================
 # CATEGORY POSTS
@@ -410,9 +193,7 @@ def category_posts(request, slug):
     )
 
     posts = BlogPost.objects.published(
-    ).optimized(
-    ).with_likes_count(
-    ).with_comments_count(
+    ).with_card_stats(
     ).filter(
 
         category=category
@@ -512,9 +293,7 @@ def tag_posts(request, slug):
     )
 
     posts = BlogPost.objects.published(
-    ).optimized(
-    ).with_likes_count(
-    ).with_comments_count(
+    ).with_card_stats(
     ).filter(
 
         tags=tag
@@ -582,3 +361,24 @@ def tag_posts(request, slug):
 # =========================================
 # AJAX BOOKMARK SYSTEM
 # =========================================
+
+
+# =========================================
+# SHARE IMAGE (Open Graph)
+# =========================================
+
+def post_og_image(request, slug):
+    """1200x630 share image for a post without a cover (blog/og.py)."""
+    from django.core.files.storage import default_storage
+    from django.http import FileResponse
+
+    from blog.og import get_or_create_og_image
+
+    post = get_object_or_404(
+        BlogPost.objects.published().select_related('author', 'category'),
+        slug=slug,
+    )
+    name = get_or_create_og_image(post)
+    response = FileResponse(default_storage.open(name, 'rb'), content_type='image/png')
+    response['Cache-Control'] = 'public, max-age=86400'
+    return response

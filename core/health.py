@@ -1,6 +1,7 @@
 """GET /health/ for Docker, the deploy script and uptime monitors."""
 import logging
 
+from django.conf import settings
 from django.core.cache import cache
 from django.db import connection
 from django.http import JsonResponse
@@ -22,15 +23,33 @@ def _check_cache():
         raise RuntimeError("cache read-back failed")
 
 
+def _check_redis():
+    """Redis itself (Celery broker and the WebSocket channel layer use it
+    too), even when the cache backend is not Redis."""
+    import redis
+    from django.conf import settings
+
+    client = redis.Redis(host=settings.REDIS_HOST, port=6379, socket_timeout=2, socket_connect_timeout=2)
+    try:
+        if not client.ping():
+            raise RuntimeError("no PONG")
+    finally:
+        client.close()
+
+
 @never_cache
 @require_GET
 def health(request):
-    """200 {"status": "ok"} when the database and Redis answer, else 503.
+    """200 {"status": "ok"} when the database, the cache and Redis answer,
+    else 503.
 
     Error details go to the log, not the response.
     """
     checks = {}
-    for name, check in (("database", _check_database), ("cache", _check_cache)):
+    checks_to_run = [("database", _check_database), ("cache", _check_cache)]
+    if getattr(settings, "HEALTH_CHECK_REDIS", True):
+        checks_to_run.append(("redis", _check_redis))
+    for name, check in checks_to_run:
         try:
             check()
             checks[name] = "ok"

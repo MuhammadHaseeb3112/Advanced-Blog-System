@@ -158,32 +158,17 @@ class BlogListSerializer(
 
         ]
 
-    def get_likes_count(self, obj):
+    # Annotated by BlogPost.objects.with_card_stats(); the model
+    # properties fall back to a COUNT query when the annotation is missing.
 
-        return obj.likes.count()
+    def get_likes_count(self, obj) -> int:
+        return obj.like_total
 
-    def get_comments_count(self, obj):
+    def get_comments_count(self, obj) -> int:
+        return obj.comment_total
 
-        return obj.comments.count()
-
-    def get_average_rating(self, obj):
-
-        comments = obj.comments.all()
-
-        if comments.exists():
-
-            return round(
-
-                sum(
-                    comment.rating
-                    for comment in comments
-                ) / comments.count(),
-
-                1
-
-            )
-
-        return 0
+    def get_average_rating(self, obj) -> float:
+        return obj.rating
 
 
 # =========================================
@@ -258,38 +243,19 @@ class BlogDetailSerializer(
 
         ]
 
-    def get_likes_count(self, obj):
+    def get_likes_count(self, obj) -> int:
+        return obj.like_total
 
-        return obj.likes.count()
+    def get_bookmarks_count(self, obj) -> int:
+        return obj.bookmark_total
 
-    def get_bookmarks_count(self, obj):
+    def get_comments_count(self, obj) -> int:
+        return obj.comment_total
 
-        return obj.bookmarks.count()
+    def get_average_rating(self, obj) -> float:
+        return obj.rating
 
-    def get_comments_count(self, obj):
-
-        return obj.comments.count()
-
-    def get_average_rating(self, obj):
-
-        comments = obj.comments.all()
-
-        if comments.exists():
-
-            return round(
-
-                sum(
-                    comment.rating
-                    for comment in comments
-                ) / comments.count(),
-
-                1
-
-            )
-
-        return 0
-
-    def get_is_liked(self, obj):
+    def get_is_liked(self, obj) -> bool:
 
         request = self.context.get(
             'request'
@@ -303,7 +269,7 @@ class BlogDetailSerializer(
 
         return False
 
-    def get_is_bookmarked(self, obj):
+    def get_is_bookmarked(self, obj) -> bool:
 
         request = self.context.get(
             'request'

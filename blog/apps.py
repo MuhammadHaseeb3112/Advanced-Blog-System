@@ -9,4 +9,4 @@ class BlogConfig(AppConfig):
 
     def ready(self):
 
-        import blog.signals
+        import blog.signals  # noqa: F401  (registers the signal handlers)

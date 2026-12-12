@@ -121,7 +121,7 @@ def liked_posts(request):
 
     posts = BlogPost.objects.filter(
         likes=request.user
-    ).optimized()
+    ).with_card_stats()
 
     context = {
 
@@ -151,7 +151,7 @@ def commented_posts(request):
 
         comments__author=request.user
 
-    ).distinct().optimized()
+    ).distinct().with_card_stats()
 
     context = {
 

@@ -1,89 +1,48 @@
+from django.core.cache import cache
+from django.db.models import Count, Q
 from django.shortcuts import render
 
-
-# =========================================
-# HOME PAGE
-# =========================================
-
-from django.core.cache import cache
-
-from django.db.models import Count, Q
-
 from accounts.models import CustomUser
+from blog.cache import content_cache_key
 from blog.models import BlogPost, Category, Comment
 
 
-def home(request):
-
-    # =====================================
-    # FEATURED POSTS
-    # =====================================
-
-    featured_posts = BlogPost.objects.published(
-    ).optimized(
-    ).with_likes_count(
-    ).with_comments_count(
-    ).order_by('-publish_at', '-created_at')[:8]
-
-    # =====================================
-    # TRENDING POSTS FROM REDIS
-    # =====================================
-
-    trending_posts = cache.get(
-        'trending_posts'
-    )
-
-    # =====================================
-    # FALLBACK IF CACHE EMPTY
-    # =====================================
-
-    if not trending_posts:
-
-        print(
-            'TRENDING POSTS DB HIT 🔥'
-        )
-
-        trending_posts = BlogPost.objects.published(
-        ).optimized(
-        ).trending()[:5]
-
-        cache.set(
-
-            'trending_posts',
-
-            trending_posts,
-
-            timeout=60 * 60
-
-        )
-
-    else:
-
-        print(
-            'TRENDING POSTS CACHE HIT 🚀'
-        )
-
+def _home_data():
     published = BlogPost.objects.published()
-    context = {
-        'featured_posts': featured_posts,
-        'trending_posts': trending_posts,
+    return {
+        'featured_posts': list(
+            published.with_card_stats().order_by('-publish_at', '-created_at')[:8]
+        ),
+        'trending_posts': list(
+            published.select_related('author').trending()[:5]
+        ),
         'stats': {
             'posts': published.count(),
             'authors': CustomUser.objects.filter(posts__in=published).distinct().count(),
             'members': CustomUser.objects.count(),
             'comments': Comment.objects.filter(post__in=published).count(),
         },
-        'categories': Category.objects.annotate(
-            total=Count('posts', filter=Q(posts__in=published))
-        ).filter(total__gt=0).order_by('-total', 'name'),
+        'categories': list(
+            Category.objects.annotate(
+                total=Count('posts', filter=Q(posts__in=published))
+            ).filter(total__gt=0).order_by('-total', 'name')
+        ),
     }
 
-    return render(
 
-        request,
+# =========================================
+# HOME PAGE
+# =========================================
 
-        'home.html',
+def home(request):
+    # The same for every visitor, so the data is cached as a whole until a
+    # post, category or tag changes (versioned key, see blog/cache.py) or 2
+    # minutes pass (like and comment counts are not invalidated).
+    # The HTML is rendered per request so the CSP nonce stays fresh.
+    key = content_cache_key('html:home')
+    context = cache.get(key)
+    if context is None:
+        context = _home_data()
+        cache.set(key, context, timeout=60 * 2)
 
-        context
-
-    )
+    return render(request, 'home.html', context)

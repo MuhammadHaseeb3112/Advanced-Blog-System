@@ -48,3 +48,4 @@ docker_data/
 celerybeat-schedule
 # Production secrets on the server
 deploy/.env.prod
+deploy/.env.backup

@@ -23,7 +23,7 @@
 - **Privacy by default.** Drafts and scheduled posts are visible only to their author and to admins, on the website and in the API.
 - **Security hardening.** Login rate limiting with django-axes (website, admin and JWT login), a nonce-based Content-Security-Policy, HSTS with includeSubDomains, a Permissions-Policy, and staff-only API docs.
 - **Analytics dashboard.** Admins see platform totals, a top-categories chart and trending posts, precomputed hourly by Celery and cached in Redis.
-- **Tested.** 98 tests cover models, views, the API, permissions, Celery tasks and WebSockets, and run on PostgreSQL in GitHub Actions on every push.
+- **Tested.** 131 tests cover models, views, the API, permissions, Celery tasks and WebSockets, and run on PostgreSQL in GitHub Actions on every push.
 
 ## Screenshots
 

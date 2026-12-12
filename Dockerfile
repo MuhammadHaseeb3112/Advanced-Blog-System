@@ -18,5 +18,6 @@ USER appuser
 
 EXPOSE 8000
 ENTRYPOINT ["docker/entrypoint.sh"]
-# Daphne serves both HTTP and WebSockets (Django Channels).
-CMD ["daphne", "-b", "0.0.0.0", "-p", "8000", "core.asgi:application"]
+# Gunicorn with Uvicorn workers serves HTTP and WebSockets (Django Channels);
+# settings in gunicorn.conf.py.
+CMD ["gunicorn", "core.asgi:application", "-c", "gunicorn.conf.py"]

@@ -1,6 +1,9 @@
 import json
 
 from channels.generic.websocket import AsyncWebsocketConsumer
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class NotificationConsumer(
@@ -15,14 +18,16 @@ class NotificationConsumer(
 
         if self.user.is_anonymous:
 
-            await self.close()
+            # 4401 tells the browser not to keep reconnecting
+            # (static/js/realtime.js stops on 4000-4999).
+            await self.accept()
+            await self.close(code=4401)
 
         else:
 
             self.group_name = f'user_{self.user.id}'
 
-            print(f'USER CONNECTED: {self.user}')
-            print(f'GROUP: {self.group_name}')
+            logger.debug('Notification socket connected for user %s', self.user.pk)
 
             await self.channel_layer.group_add(
 
@@ -36,7 +41,6 @@ class NotificationConsumer(
 
     async def disconnect(self, close_code):
 
-        print('DISCONNECTED')
 
         if not self.user.is_anonymous:
 
@@ -49,7 +53,6 @@ class NotificationConsumer(
 
     async def send_notification(self, event):
 
-        print('WEBSOCKET EVENT RECEIVED 🚀')
 
         await self.send(
 
@@ -86,10 +89,7 @@ class BlogConsumer(
 
         )
 
-        print(
-            f'BLOG GROUP: '
-            f'{self.blog_group_name}'
-        )
+        logger.debug('Post socket joined %s', self.blog_group_name)
 
         await self.channel_layer.group_add(
 

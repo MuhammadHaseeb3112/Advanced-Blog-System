@@ -376,6 +376,18 @@ def publish_scheduled_posts():
             f"{count} scheduled posts published"
         )
 
+        # Posts saved as "published" with a future publish_at become visible
+        # without any write; invalidate cached lists when one goes live.
+        from blog.cache import bump_content_version
+
+        now = timezone.now()
+        if count or BlogPost.objects.filter(
+            status='published',
+            publish_at__gt=now - timezone.timedelta(seconds=75),
+            publish_at__lte=now,
+        ).exists():
+            bump_content_version()
+
         return f"{count} posts published"
 
     except Exception as exc:
@@ -415,15 +427,9 @@ def calculate_dashboard_analytics():
             total_views=Sum('views')
         )['total_views'] or 0
 
-        total_likes = sum(
-            post.likes.count()
-            for post in BlogPost.objects.all()
-        )
+        total_likes = BlogPost.likes.through.objects.count()
 
-        total_bookmarks = sum(
-            post.bookmarks.count()
-            for post in BlogPost.objects.all()
-        )
+        total_bookmarks = BlogPost.bookmarks.through.objects.count()
 
         trending_posts = list(
 

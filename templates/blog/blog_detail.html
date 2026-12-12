@@ -1,11 +1,25 @@
 {% extends 'base.html' %}
-{% load blog_extras %}
+{% load blog_extras cache %}
 {% block title %}{{ post.title }} · MHBlogs{% endblock %}
 {% block description %}{{ post.short_description|default:post.content|striptags|truncatechars:160 }}{% endblock %}
 {% block og_type %}article{% endblock %}
 {% block og_title %}{{ post.title }}{% endblock %}
 {% block og_description %}{{ post.short_description|default:post.content|striptags|truncatechars:200 }}{% endblock %}
-{% block og_image %}{% if post.featured_image %}{{ request.scheme }}://{{ request.get_host }}{{ post.featured_image.url }}{% else %}{{ block.super }}{% endif %}{% endblock %}
+{% block og_image %}{% post_og_image_url post %}{% endblock %}
+{% block og_image_width %}{% if post.featured_image and post.featured_image_width %}{{ post.featured_image_width }}{% else %}1200{% endif %}{% endblock %}
+{% block og_image_height %}{% if post.featured_image and post.featured_image_height %}{{ post.featured_image_height }}{% else %}630{% endif %}{% endblock %}
+{% block og_image_alt %}{{ post.title }}{% endblock %}
+{% block og_extra %}
+    <meta property="article:published_time" content="{{ post.publish_at|default:post.created_at|date:'c' }}">
+    <meta property="article:modified_time" content="{{ post.updated_at|date:'c' }}">
+    <meta property="article:author" content="{{ post.author|display_name }}">
+    {% if post.category %}<meta property="article:section" content="{{ post.category.name }}">{% endif %}
+    {% for tag in post.tags.all %}<meta property="article:tag" content="{{ tag.name }}">
+    {% endfor %}<meta name="twitter:title" content="{{ post.title }}">
+    <meta name="twitter:description" content="{{ post.short_description|default:post.content|striptags|truncatechars:200 }}">
+    <meta name="twitter:image" content="{% post_og_image_url post %}">
+    <meta name="author" content="{{ post.author|display_name }}">
+{% endblock %}
 {% block canonical %}<link rel="canonical" href="{% post_canonical_url post %}">{% endblock %}
 {% block structured_data %}{% article_json_ld post %}{% endblock %}
 
@@ -573,15 +587,7 @@
 
     <div class="detail-image">
 
-        {% if post.featured_image %}
-
-        <img src="{{ post.featured_image.url }}" alt="{{ post.title }}" fetchpriority="high">
-
-        {% else %}
-
-        <img src="https://picsum.photos/1200/600">
-
-        {% endif %}
+        {% post_image post "hero" %}
 
     </div>
 
@@ -667,7 +673,7 @@
 
         <div class="blog-content">
 
-            {{ post.content|render_content }}
+            {% cache 3600 post_body post.pk post.updated_at.isoformat %}{{ post.content|render_content }}{% endcache %}
 
         </div>
 
@@ -683,7 +689,7 @@
 
             <span>
 
-                ❤️ {{ post.likes.count }} Likes
+                ❤️ {{ post.like_total }} Likes
 
             </span>
 
@@ -691,7 +697,7 @@
 
                 💬
                 <span id="top-comments-count">
-                    {{ post.comments.count }}
+                    {{ post.comment_total }}
                 </span>
 
                 Comments
@@ -719,7 +725,7 @@
 
                 <span id="likes-count">
 
-                    {{ post.likes.count }}
+                    {{ post.like_total }}
 
                 </span>
 
@@ -735,7 +741,7 @@
                 (
 
                 <span id="bookmark-count">
-                    {{ post.bookmarks.count }}
+                    {{ post.bookmark_total }}
                 </span>
 
                 )
@@ -782,7 +788,7 @@
 
                 Comments
                 (<span id="comments-count">
-                    {{ post.comments.count }}
+                    {{ post.comment_total }}
                 </span>)
 
             </h3>
@@ -996,6 +1002,8 @@
 
         <div class="related-posts-grid">
 
+            {% cache 300 related_posts post.pk content_version %}
+
             {% for related in related_posts %}
 
             <div class="related-post-card">
@@ -1004,7 +1012,7 @@
 
                     {% if related.featured_image %}
 
-                    <img src="{{ related.featured_image.url }}" alt="" loading="lazy">
+                    {% post_image related "thumb" "" %}
 
                     {% endif %}
 
@@ -1028,11 +1036,11 @@
 
                     ·
 
-                    ❤️ {{ related.likes.count }}
+                    ❤️ {{ related.like_total }}
 
                     ·
 
-                    💬 {{ related.comments.count }}
+                    💬 {{ related.comment_total }}
 
                 </div>
 
@@ -1047,6 +1055,8 @@
             </p>
 
             {% endfor %}
+
+            {% endcache %}
 
         </div>
 
@@ -1079,11 +1089,7 @@
     const blogId = "{{ post.id }}";
 
 
-    const blogSocket = new WebSocket(
-
-        `${protocol}://${window.location.host}/ws/blog/${blogId}/`
-
-    );
+    const blogSocket = openLiveSocket(`/ws/blog/${blogId}/`);
 
 
     // =========================================
@@ -1260,11 +1266,7 @@
     // NOTIFICATION SOCKET
     // =========================================
 
-    const notificationSocket = new WebSocket(
-
-        `${protocol}://${window.location.host}/ws/notifications/`
-
-    );
+    const notificationSocket = openLiveSocket(`/ws/notifications/`);
 
 
     // =========================================

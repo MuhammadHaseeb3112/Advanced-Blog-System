@@ -67,6 +67,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'django.contrib.sites',
     'django.contrib.sitemaps',
+    'django.contrib.postgres',
 
     # Third Party Apps
 
@@ -135,6 +136,9 @@ REST_AUTH = {
 
 MIDDLEWARE = [
 
+    # Request ID + one log line per request (core/observability.py).
+    'core.observability.RequestLogMiddleware',
+
     'django.middleware.security.SecurityMiddleware',
 
     'django.middleware.csp.ContentSecurityPolicyMiddleware',
@@ -159,6 +163,9 @@ MIDDLEWARE = [
 
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'core.demo.DemoModeMiddleware',
+
+    # Login failures per IP (core/security.py), then per account (axes).
+    'core.security.LoginIPRateLimitMiddleware',
 
     # django-axes must be last.
     'axes.middleware.AxesMiddleware',
@@ -204,6 +211,8 @@ TEMPLATES = [
 
                 'blog.context_processors.unread_notifications',
                 'core.demo.demo',
+
+                'core.observability.monitoring',
             ],
         },
     },
@@ -215,6 +224,13 @@ TEMPLATES = [
 # =========================
 
 
+# Connection reuse. The app runs under ASGI (Uvicorn workers), where Django
+# recommends a connection pool instead of persistent connections
+# (CONN_MAX_AGE), so by default each worker keeps a psycopg pool whose
+# connections are checked before use (dropped ones are replaced). With
+# DB_POOL=False it falls back to CONN_MAX_AGE=60 with CONN_HEALTH_CHECKS.
+DB_POOL = os.getenv('DB_POOL', 'True').lower() in ('1', 'true', 'yes', 'on')
+
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.postgresql',
@@ -223,10 +239,23 @@ DATABASES = {
         'PASSWORD': os.getenv('POSTGRES_PASSWORD'),
         'HOST': os.getenv('POSTGRES_HOST'),
         'PORT': os.getenv('POSTGRES_PORT'),
-
-        'CONN_MAX_AGE': 60,
+        'CONN_MAX_AGE': 0 if DB_POOL else int(os.getenv('CONN_MAX_AGE', '60')),
+        'CONN_HEALTH_CHECKS': True,
+        'OPTIONS': {},
     }
 }
+
+if DB_POOL:
+    # CONN_HEALTH_CHECKS=True makes Django give the pool a check that tests
+    # each connection before handing it out.
+    DATABASES['default']['OPTIONS']['pool'] = {
+        'min_size': int(os.getenv('DB_POOL_MIN_SIZE', '1')),
+        # Per worker process: workers x max_size must stay under
+        # PostgreSQL's max_connections (100), with room for Celery.
+        'max_size': int(os.getenv('DB_POOL_MAX_SIZE', '8')),
+        'timeout': 10,
+        'max_idle': 300,
+    }
 
 # =========================
 # PASSWORD VALIDATION
@@ -340,30 +369,18 @@ ACCOUNT_SIGNUP_FIELDS = [
 
 ACCOUNT_EMAIL_VERIFICATION = 'mandatory'
 
-LOGGING = {
+# Structured logs with a request ID on every line (core/observability.py).
+# LOG_FORMAT=json in production, readable text otherwise.
+from core.observability import build_logging  # noqa: E402
 
-    'version': 1,
+LOGGING = build_logging(
+    json_logs=os.getenv('LOG_FORMAT', 'text').lower() == 'json',
+    level=os.getenv('LOG_LEVEL', 'INFO'),
+)
 
-    'disable_existing_loggers': False,
 
-    'handlers': {
-
-        'console': {
-            'class': 'logging.StreamHandler',
-        },
-
-    },
-
-    'root': {
-
-        'handlers': ['console'],
-
-        'level': 'INFO',
-
-    },
-
-}
-
+# Browser error tracking; set in production (core/settings/production.py).
+SENTRY_LOADER_URL = ''
 
 SITE_URL = "http://localhost"
 
@@ -663,6 +680,10 @@ AXES_CLIENT_IP_CALLABLE = 'core.security.client_ip'
 # Set True in production, where a reverse proxy sits in front of Django.
 TRUST_X_FORWARDED_FOR = False
 AXES_LOCKOUT_TEMPLATE = 'accounts/locked_out.html'
+
+# Per IP across all accounts: 10 failed logins per minute, then 429 for the
+# rest of that minute (core/security.py). Uses the Redis cache.
+LOGIN_IP_RATE_LIMIT = (10, 60)
 
 
 

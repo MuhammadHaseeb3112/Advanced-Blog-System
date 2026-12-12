@@ -1,0 +1,8 @@
+# Lint settings (CI runs `ruff check .`).
+target-version = "py313"
+line-length = 120
+extend-exclude = ["*/migrations/*", "staticfiles", "media"]
+
+[lint]
+# pycodestyle errors, pyflakes, and two bugbear checks (mutable defaults, calls in defaults).
+select = ["E4", "E7", "E9", "F", "B006", "B008"]

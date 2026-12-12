@@ -15,6 +15,51 @@ from django.db.models.functions import (
     Coalesce
 )
 
+import re
+
+from django.contrib.postgres.search import SearchQuery, SearchRank, SearchVector
+from django.db.models import IntegerField, OuterRef, Subquery
+
+SEARCH_CONFIG = "english"
+
+
+def search_vector():
+    """Weighted search document: title (A), short description (B), body (C).
+
+    The same expression is kept up to date in BlogPost.search_document by a
+    database trigger (migration 0009), which has the GIN index."""
+    return (
+        SearchVector("title", weight="A", config=SEARCH_CONFIG)
+        + SearchVector("short_description", weight="B", config=SEARCH_CONFIG)
+        + SearchVector("content", weight="C", config=SEARCH_CONFIG)
+    )
+
+
+def search_query(text):
+    """Every word must match; the last ones also as a prefix ("djan" finds
+    "django"). Only letters and digits reach Postgres, so the raw tsquery
+    syntax cannot be abused."""
+    words = re.findall(r"\w+", text or "")[:8]
+    if not words:
+        return None
+    raw = " & ".join(f"{word}:*" for word in words)
+    return SearchQuery(raw, search_type="raw", config=SEARCH_CONFIG)
+
+
+def _count_subquery(model, fk, field="pk"):
+    """COUNT(*) of related rows as a correlated subquery (no row-multiplying joins)."""
+    return Coalesce(
+        Subquery(
+            model.objects.filter(**{fk: OuterRef("pk")})
+            .order_by()
+            .values(fk)
+            .annotate(n=Count(field))
+            .values("n")[:1],
+            output_field=IntegerField(),
+        ),
+        0,
+    )
+
 
 # =========================================
 # BLOG POST QUERYSET
@@ -221,24 +266,32 @@ class BlogPostQuerySet(models.QuerySet):
     # =====================================
 
     def search(self, query):
+        """PostgreSQL full-text search (GIN index), best matches first.
+        Posts whose category or tag name equals the text are included."""
 
-        if not query:
+        if not query or not query.strip():
 
             return self
 
+        text = query.strip()
+        tsquery = search_query(text)
+        if tsquery is None:
+            return self.none()
+
+        from blog.models import BlogPost
+
+        by_name = BlogPost.objects.filter(
+            Q(category__name__iexact=text) | Q(tags__name__iexact=text)
+        ).values("pk")
+
+        # Matching ids come from the GIN index on search_document.
+        matches = BlogPost.objects.filter(search_document=tsquery).values("pk")
+
         return self.filter(
-
-            Q(title__icontains=query) |
-
-            Q(short_description__icontains=query) |
-
-            Q(content__icontains=query) |
-
-            Q(category__name__icontains=query) |
-
-            Q(tags__name__icontains=query)
-
-        ).distinct()
+            Q(pk__in=matches) | Q(pk__in=by_name)
+        ).annotate(
+            search_rank=SearchRank(F("search_document"), tsquery),
+        ).order_by("-search_rank", "-created_at")
 
     # =====================================
     # FILTER BY CATEGORY
@@ -267,6 +320,72 @@ class BlogPostQuerySet(models.QuerySet):
         return self.filter(
             tags__slug=slug
         ).distinct()
+
+    # =====================================
+    # CARD STATS (lists, API, related posts)
+    # =====================================
+
+    def with_card_stats(self, bookmarks=False):
+        """Author, category and tags loaded up front, plus likes_count,
+        comments_count and average_rating computed in SQL subqueries.
+
+        One query for the posts and one for their tags, however many posts
+        are shown. Use this for every list instead of optimized(), which
+        loads every like, bookmark and comment row.
+        """
+        from blog.models import BlogPost, Comment
+
+        likes = BlogPost.likes.through
+        qs = self.select_related("author", "category").prefetch_related("tags").annotate(
+            likes_count=_count_subquery(likes, "blogpost_id"),
+            comments_count=_count_subquery(Comment, "post_id"),
+            average_rating=Coalesce(
+                Subquery(
+                    Comment.objects.filter(post_id=OuterRef("pk"))
+                    .order_by()
+                    .values("post_id")
+                    .annotate(a=Avg("rating"))
+                    .values("a")[:1],
+                    output_field=FloatField(),
+                ),
+                0.0,
+                output_field=FloatField(),
+            ),
+        )
+        if bookmarks:
+            qs = qs.annotate(
+                bookmarks_count=_count_subquery(BlogPost.bookmarks.through, "blogpost_id")
+            )
+        return qs
+
+    # =====================================
+    # RELATED POSTS
+    # =====================================
+
+    def related_to(self, post):
+        """Published posts that share the most tags with `post`, then the
+        same category, then the newest. Never `post` itself."""
+        from blog.models import BlogPost
+
+        tag_ids = list(post.tags.values_list("pk", flat=True))
+        shared = BlogPost.tags.through.objects.filter(
+            blogpost_id=OuterRef("pk"), tag_id__in=tag_ids
+        ).order_by().values("blogpost_id").annotate(n=Count("pk")).values("n")[:1]
+
+        return (
+            self.published()
+            .exclude(pk=post.pk)
+            .with_card_stats()
+            .annotate(
+                shared_tags=Coalesce(Subquery(shared, output_field=IntegerField()), 0),
+                same_category=models.Case(
+                    models.When(category_id=post.category_id, then=1),
+                    default=0,
+                    output_field=IntegerField(),
+                ),
+            )
+            .order_by("-shared_tags", "-same_category", "-created_at")
+        )
 
     # =====================================
     # OPTIMIZED QUERYSET
@@ -540,6 +659,14 @@ class BlogPostManager(models.Manager):
     def optimized(self):
 
         return self.get_queryset().optimized()
+
+    def with_card_stats(self, bookmarks=False):
+
+        return self.get_queryset().with_card_stats(bookmarks=bookmarks)
+
+    def related_to(self, post):
+
+        return self.get_queryset().related_to(post)
 
     def latest_posts(self):
 

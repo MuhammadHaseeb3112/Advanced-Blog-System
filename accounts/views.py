@@ -1,5 +1,4 @@
 from django.shortcuts import render, redirect
-from django.http import HttpResponse
 
 from django.contrib.auth.decorators import login_required
 
@@ -8,7 +7,6 @@ from django.template.loader import render_to_string
 
 from django.contrib.sites.shortcuts import get_current_site
 from blog.tasks import send_welcome_email
-from django.conf import settings
 
 from django.utils.http import (
     urlsafe_base64_encode,
@@ -120,7 +118,6 @@ def signup_view(request):
 
             email.send()
 
-            print("DOMAIN =", domain)
 
             return render(
     request,

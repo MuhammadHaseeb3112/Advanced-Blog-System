@@ -228,3 +228,6 @@ body { background: var(--page); color: var(--ink); }
 }
 .sidebar-top h2 { font-size: 22px !important; white-space: nowrap; }
 .person-name { font-weight: 700; font-size: 17px; color: var(--ink); margin: 0; }
+
+/* Cover images: <picture> wrappers behave like the <img> inside them. */
+picture.cover { display: contents; }

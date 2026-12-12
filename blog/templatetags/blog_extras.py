@@ -75,11 +75,33 @@ def render_content(value):
     return mark_safe("\n".join(html))
 
 
+_CODE_BLOCK = re.compile(r"```.*?(```|$)", re.S)
+_WORD = re.compile(r"[A-Za-z0-9\u00C0-\uFFFF]+(?:['’][A-Za-z]+)?")
+WORDS_PER_MINUTE = 230
+CODE_LINES_PER_MINUTE = 50
+
+
+def reading_minutes(value):
+    """Minutes to read a post body.
+
+    Prose words are counted without Markdown symbols (#, -, >, `), at
+    about 230 words per minute; code blocks are read per line (about 50
+    lines per minute) instead of per "word". Never less than 1 minute.
+    """
+    text = value or ""
+    code_lines = sum(
+        len([line for line in block.group(0).splitlines()[1:] if line.strip() and line.strip() != "```"])
+        for block in _CODE_BLOCK.finditer(text)
+    )
+    prose = _CODE_BLOCK.sub(" ", text)
+    words = len(_WORD.findall(prose))
+    return max(1, math.ceil(words / WORDS_PER_MINUTE + code_lines / CODE_LINES_PER_MINUTE))
+
+
 @register.filter
 def read_time(value):
-    """Minutes to read at about 220 words per minute."""
-    words = len((value or "").split())
-    return max(1, math.ceil(words / 220))
+    """Minutes to read (see reading_minutes)."""
+    return reading_minutes(value)
 
 
 @register.filter
@@ -141,7 +163,7 @@ def article_json_ld(context, post):
 
     url = post_canonical_url(context, post)
     description = post.short_description or Truncator(strip_tags(post.content)).chars(200)
-    image = post.featured_image.url if post.featured_image else static("brand/og-default.jpg")
+    image = post_og_image_url(context, post)
     published = post.publish_at or post.created_at
 
     data = {
@@ -160,7 +182,8 @@ def article_json_ld(context, post):
         },
         "mainEntityOfPage": {"@type": "WebPage", "@id": url},
         "url": url,
-        "wordCount": len(post.content.split()),
+        "wordCount": len(_WORD.findall(_CODE_BLOCK.sub(" ", post.content or ""))),
+        "timeRequired": f"PT{reading_minutes(post.content)}M",
     }
     if post.category_id:
         data["articleSection"] = post.category.name
@@ -170,3 +193,64 @@ def article_json_ld(context, post):
 
     payload = json.dumps(data, ensure_ascii=False).translate(_JSON_SCRIPT_ESCAPES)
     return mark_safe(f'<script type="application/ld+json">{payload}</script>')
+
+
+# =========================================
+# COVER IMAGES: WebP, width/height, lazy loading
+# =========================================
+
+_IMAGE_SIZES = {
+    # variant: (sizes attribute, eager?)
+    "hero": ("(max-width: 1240px) 100vw, 1200px", True),
+    "card": ("(max-width: 700px) 100vw, (max-width: 1100px) 50vw, 420px", False),
+    "thumb": ("(max-width: 700px) 100vw, 320px", False),
+}
+_DEFAULT_COVER = ("brand/og-default.jpg", 1200, 630)
+
+
+@register.simple_tag
+def post_image(post, variant="card", alt=None):
+    """<picture> with WebP sources (blog/images.py), the original as
+    fallback, width/height to avoid layout shift, and lazy loading below the
+    fold. Posts without a cover get the default brand image."""
+    from django.core.files.storage import default_storage
+    from django.templatetags.static import static
+    from django.utils.html import format_html
+
+    sizes_attr, eager = _IMAGE_SIZES.get(variant, _IMAGE_SIZES["card"])
+    loading = 'fetchpriority="high"' if eager else 'loading="lazy"'
+    alt_text = post.title if alt is None else alt
+
+    if not post.featured_image:
+        path, width, height = _DEFAULT_COVER
+        return format_html(
+            '<img class="cover" src="{}" alt="" width="{}" height="{}" decoding="async" {}>',
+            static(path), width, height, mark_safe(loading),
+        )
+
+    renditions = (getattr(post, "image_renditions", None) or {}).get("sizes") or []
+    width = getattr(post, "featured_image_width", None)
+    height = getattr(post, "featured_image_height", None)
+    size_attrs = format_html(' width="{}" height="{}"', width, height) if width and height else ""
+    img = format_html(
+        '<img class="cover" src="{}" alt="{}"{} decoding="async" {}>',
+        post.featured_image.url, alt_text, size_attrs, mark_safe(loading),
+    )
+    if not renditions:
+        return img
+    srcset = ", ".join(f"{default_storage.url(name)} {w}w" for w, _h, name in renditions)
+    return format_html(
+        '<picture class="cover"><source type="image/webp" srcset="{}" sizes="{}">{}</picture>',
+        srcset, sizes_attr, img,
+    )
+
+
+@register.simple_tag(takes_context=True)
+def post_og_image_url(context, post):
+    """Absolute URL of the post's share image: its cover, or a generated
+    1200x630 card with the title (blog/og.py) when it has none."""
+    from django.urls import reverse
+
+    request = context.get("request")
+    path = post.featured_image.url if post.featured_image else reverse("post_og_image", kwargs={"slug": post.slug})
+    return request.build_absolute_uri(path) if request else path

@@ -35,7 +35,6 @@ from django.core.cache import cache
 
 from django.db.models import Q, Sum
 
-from django.db.models import Count
 
 from django.utils import timezone
 import json
@@ -65,60 +64,24 @@ def dashboard(request):
 
     user_posts = BlogPost.objects.by_author(
         user
-    ).optimized()
-
-    # =====================================
-    # OPTIMIZED ENGAGEMENT
-    # =====================================
-
-    annotated_posts = user_posts.annotate(
-
-        likes_total=Count(
-            'likes',
-            distinct=True
-        ),
-
-        comments_total=Count(
-            'comments',
-            distinct=True
-        )
     )
 
     # =====================================
     # PLATFORM TOTALS
     # =====================================
 
-    total_platform_likes = sum(
+    # One COUNT each instead of a row per post.
+    total_platform_likes = BlogPost.likes.through.objects.count()
 
-        BlogPost.objects.annotate(
-            likes_count=Count('likes')
-        ).values_list(
-            'likes_count',
-            flat=True
-        )
-
-    )
-
-    total_platform_bookmarks = sum(
-
-        BlogPost.objects.annotate(
-            bookmarks_count=Count('bookmarks')
-        ).values_list(
-            'bookmarks_count',
-            flat=True
-        )
-
-    )
-
+    total_platform_bookmarks = BlogPost.bookmarks.through.objects.count()
 
     # =====================================
     # AUTHOR ENGAGEMENT
     # =====================================
 
-    total_post_likes = sum(
-        post.likes.count()
-        for post in user_posts
-    )
+    total_post_likes = BlogPost.likes.through.objects.filter(
+        blogpost__author=user
+    ).count()
 
     total_post_comments = Comment.objects.filter(
         post__author=user
@@ -179,9 +142,7 @@ def dashboard(request):
     # TRENDING POSTS
     # =====================================
 
-    trending_posts = BlogPost.objects.filter(
-        status='published'
-    ).order_by(
+    trending_posts = BlogPost.objects.published().order_by(
         '-views'
     )[:5]
 
@@ -398,7 +359,7 @@ def profile_view(request):
 
     user_posts = BlogPost.objects.by_author(
         user
-    ).optimized()
+    ).with_card_stats()
 
     bookmarked_posts = user.bookmarked_posts.all()
 
@@ -510,7 +471,7 @@ def my_posts(request):
 
     posts = BlogPost.objects.by_author(
         request.user
-    ).optimized(
+    ).with_card_stats(
     ).with_likes_count(
     ).with_comments_count(
     ).with_average_rating()

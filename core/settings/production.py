@@ -6,6 +6,7 @@ X-Forwarded-Proto, so Django does not redirect to HTTPS itself.
 import os
 
 from .base import *  # noqa: F401,F403
+from core.observability import build_logging, init_sentry
 
 
 def env_bool(name, default=False):
@@ -47,3 +48,29 @@ if DEMO_MODE:  # noqa: F405
 # HTTPS redirects are done by the proxy. HSTS (with includeSubDomains) is
 # sent by Django on HTTPS requests; preload is not requested.
 SILENCED_SYSTEM_CHECKS = ["security.W008", "security.W021"]
+
+
+# =========================
+# MONITORING
+# =========================
+# JSON log lines (one object per line) for `docker compose logs` and any
+# log collector; LOG_FORMAT=text switches back to plain text.
+LOGGING = build_logging(
+    json_logs=os.getenv("LOG_FORMAT", "json").lower() == "json",
+    level=os.getenv("LOG_LEVEL", "INFO"),
+)
+
+# Sentry: backend errors when SENTRY_DSN is set.
+init_sentry(environment=os.getenv("SENTRY_ENVIRONMENT", "production"))
+
+# Browser errors when SENTRY_LOADER_URL is set: the "Loader Script" URL from
+# Sentry (Project settings > Client Keys > Loader Script), e.g.
+# https://js.sentry-cdn.com/<public key>.min.js. The CSP then also allows
+# Sentry's CDN and ingest hosts, and nothing else changes.
+SENTRY_LOADER_URL = os.getenv("SENTRY_LOADER_URL", "").strip()
+if SENTRY_LOADER_URL:
+    SECURE_CSP = {  # noqa: F405
+        **SECURE_CSP,  # noqa: F405
+        "script-src": [*SECURE_CSP["script-src"], "https://js.sentry-cdn.com", "https://browser.sentry-cdn.com"],  # noqa: F405
+        "connect-src": [*SECURE_CSP["connect-src"], "https://*.ingest.sentry.io", "https://*.ingest.us.sentry.io", "https://*.ingest.de.sentry.io"],  # noqa: F405
+    }

@@ -11,12 +11,13 @@ from django.dispatch import receiver
 
 from django.utils.text import slugify
 
-from django.core.cache import cache
+from django.core.cache import cache  # noqa: F401
+
+from .cache import bump_content_version
 
 from .models import (
 
     BlogPost,
-    Comment,
     Notification,
     Category,
     Tag
@@ -28,12 +29,13 @@ from .models import (
 # =========================================
 
 def clear_blog_cache():
+    """Invalidate every cached list/page/API response about posts.
 
-    print(
-        'CLEARING BLOG CACHE 🚀'
-    )
+    Bumps the content version (blog/cache.py) instead of flushing Redis,
+    so sessions-independent caches such as dashboard analytics survive.
+    """
+    bump_content_version()
 
-    cache.clear()
 
 # =========================================
 # AUTO SLUG GENERATION
@@ -187,8 +189,6 @@ def create_like_notification(
 
     if action == 'post_add':
 
-        clear_blog_cache()
-
         for user_id in pk_set:
 
             # =================================
@@ -233,8 +233,6 @@ def create_like_notification(
 
     if action == 'post_remove':
 
-        clear_blog_cache()
-
         for user_id in pk_set:
 
             Notification.objects.filter(
@@ -248,3 +246,41 @@ def create_like_notification(
                 notification_type='like'
 
             ).delete()
+
+
+# =========================================
+# MORE CACHE INVALIDATION
+# =========================================
+# Deleting a category or tag changes lists right away. Likes, bookmarks and
+# comments deliberately do NOT invalidate: on a busy site they happen every
+# second and would empty every cache. Their counts in cached lists are at
+# most a couple of minutes old (short TTLs); the post page itself is live.
+
+for _model in (Category, Tag):
+    post_delete.connect(bump_content_version, sender=_model, dispatch_uid=f"bump-del-{_model.__name__}")
+
+
+# =========================================
+# WEBP COVER IMAGES
+# =========================================
+
+@receiver(post_save, sender=BlogPost, dispatch_uid="blog-post-webp")
+def make_webp_covers(sender, instance, raw=False, **kwargs):
+    from django.db import transaction
+
+    from .images import build_renditions, needs_renditions
+
+    if raw or not needs_renditions(instance):
+        return
+    transaction.on_commit(lambda: build_renditions(instance))
+
+
+# =========================================
+# FAILED LOGINS PER IP (core/security.py)
+# =========================================
+
+from django.contrib.auth.signals import user_login_failed  # noqa: E402
+
+from core.security import record_failed_login  # noqa: E402
+
+user_login_failed.connect(record_failed_login, dispatch_uid="login-failures-per-ip")

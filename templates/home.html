@@ -68,7 +68,7 @@
         <article class="post-card {% if forloop.first %}post-card--lead{% endif %}">
             <a href="{% url 'blog_detail' post.slug %}" class="post-cover">
                 {% if post.featured_image %}
-                <img src="{{ post.featured_image.url }}" alt="{{ post.title }}" loading="lazy">
+                {% if forloop.first %}{% post_image post "hero" %}{% else %}{% post_image post "card" %}{% endif %}
                 {% else %}
                 <div class="cover-fallback"></div>
                 {% endif %}

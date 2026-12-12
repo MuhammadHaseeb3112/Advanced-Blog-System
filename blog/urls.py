@@ -1,6 +1,7 @@
 from django.urls import path
 
 from . import views
+from .feeds import LatestPostsAtomFeed, LatestPostsFeed
 
 urlpatterns = [
 
@@ -28,6 +29,12 @@ path(
     name='blog_detail'
 
 ),
+
+path('blogs/<slug:slug>/og.png', views.post_og_image, name='post_og_image'),
+
+path('feed/rss/', LatestPostsFeed(), name='feed_rss'),
+
+path('feed/atom/', LatestPostsAtomFeed(), name='feed_atom'),
     # =========================================
     # AJAX LIKE
     # =========================================

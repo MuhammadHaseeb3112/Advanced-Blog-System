@@ -16,3 +16,10 @@ STORAGES = {
 }
 
 REST_FRAMEWORK = {**REST_FRAMEWORK, "DEFAULT_THROTTLE_CLASSES": []}  # noqa: F405
+
+# The debug toolbar (development only) stays out of tests.
+INSTALLED_APPS = [app for app in INSTALLED_APPS if app != "debug_toolbar"]  # noqa: F405
+MIDDLEWARE = [m for m in MIDDLEWARE if not m.startswith("debug_toolbar")]  # noqa: F405
+
+# Tests run without Redis; /health/ skips its direct Redis ping.
+HEALTH_CHECK_REDIS = False

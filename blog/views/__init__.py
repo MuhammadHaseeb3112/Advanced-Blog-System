@@ -4,6 +4,7 @@ from .posts import (  # noqa: F401
     BlogDetailView,
     category_posts,
     tag_posts,
+    post_og_image,
 )
 from .interactions import (  # noqa: F401
     bookmark_post,
