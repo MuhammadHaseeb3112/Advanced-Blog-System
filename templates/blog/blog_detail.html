@@ -1,11 +1,13 @@
 {% extends 'base.html' %}
+{% load blog_extras %}
 {% block title %}{{ post.title }} · MHBlogs{% endblock %}
 {% block description %}{{ post.short_description|default:post.content|striptags|truncatechars:160 }}{% endblock %}
 {% block og_type %}article{% endblock %}
 {% block og_title %}{{ post.title }}{% endblock %}
 {% block og_description %}{{ post.short_description|default:post.content|striptags|truncatechars:200 }}{% endblock %}
 {% block og_image %}{% if post.featured_image %}{{ request.scheme }}://{{ request.get_host }}{{ post.featured_image.url }}{% else %}{{ block.super }}{% endif %}{% endblock %}
-{% load blog_extras %}
+{% block canonical %}<link rel="canonical" href="{% post_canonical_url post %}">{% endblock %}
+{% block structured_data %}{% article_json_ld post %}{% endblock %}
 
 {% block content %}
 
@@ -1052,7 +1054,7 @@
 
 </div>
 
-<script>
+<script nonce="{{ csp_nonce }}">
 
     console.log('BLOG DETAIL SCRIPT LOADED 🚀');
 
@@ -1710,4 +1712,4 @@
 
 </script>
 
-{% endblock %}
+{% endblock %}

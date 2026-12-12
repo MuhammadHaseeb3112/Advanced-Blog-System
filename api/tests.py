@@ -138,7 +138,19 @@ class BlogApiWriteTests(APITestCase):
 
 
 class DocsTests(APITestCase):
-    def test_openapi_schema_and_docs_load(self):
-        self.assertEqual(self.client.get("/api/schema/").status_code, 200)
-        self.assertEqual(self.client.get("/api/docs/").status_code, 200)
-        self.assertEqual(self.client.get("/api/redoc/").status_code, 200)
+    DOCS = ["/api/schema/", "/api/docs/", "/api/redoc/", "/api/swagger/",
+            "/api/api/schema/", "/api/api/schema/swagger-ui/", "/api/api/schema/redoc/"]
+
+    def test_docs_are_hidden_from_visitors_and_normal_users(self):
+        for url in self.DOCS:
+            self.assertIn(self.client.get(url).status_code, (401, 403), url)
+        self.client.force_login(make_user(role="author"))
+        for url in self.DOCS:
+            self.assertEqual(self.client.get(url).status_code, 403, url)
+
+    def test_openapi_schema_and_docs_load_for_staff(self):
+        self.client.force_login(make_user(role="admin", is_staff=True))
+        for url in self.DOCS:
+            self.assertEqual(self.client.get(url).status_code, 200, url)
+        # The docs pages get the looser CSP they need for Swagger UI / ReDoc.
+        self.assertIn("'unsafe-inline'", self.client.get("/api/docs/")["Content-Security-Policy"])

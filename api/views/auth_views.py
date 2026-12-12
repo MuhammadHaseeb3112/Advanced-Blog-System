@@ -55,6 +55,19 @@ class CustomTokenObtainPairView(
         CustomTokenObtainPairSerializer
     )
 
+    def handle_exception(self, exc):
+        # django-axes refuses the login after too many failures; say so
+        # clearly instead of the generic "wrong credentials" 401.
+        request = self.request
+        if getattr(request, "axes_locked_out", False) or getattr(
+            getattr(request, "_request", None), "axes_locked_out", False
+        ):
+            return Response(
+                {"detail": "Too many failed login attempts. Try again in 15 minutes."},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+        return super().handle_exception(exc)
+
 
 # =========================================
 # REGISTER API
@@ -178,4 +191,4 @@ class LogoutAPIView(
 
                 status=status.HTTP_400_BAD_REQUEST
 
-            )
+            )

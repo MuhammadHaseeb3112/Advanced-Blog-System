@@ -27,7 +27,11 @@ SECURE_SSL_REDIRECT = False
 SESSION_COOKIE_SECURE = env_bool("SECURE_COOKIES", True)
 CSRF_COOKIE_SECURE = env_bool("SECURE_COOKIES", True)
 SECURE_HSTS_SECONDS = 31536000
+SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 SECURE_REFERRER_POLICY = "same-origin"
+
+# Rate limiting (django-axes) uses the visitor IP from X-Forwarded-For.
+TRUST_X_FORWARDED_FOR = True
 
 SITE_URL = f"https://{ALLOWED_HOSTS[0]}" if ALLOWED_HOSTS else SITE_URL  # noqa: F405
 
@@ -40,5 +44,6 @@ STORAGES = {
 if DEMO_MODE:  # noqa: F405
     EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 
-# HTTPS redirects and HSTS are set by the proxy for this one host only.
-SILENCED_SYSTEM_CHECKS = ["security.W005", "security.W008", "security.W021"]
+# HTTPS redirects are done by the proxy. HSTS (with includeSubDomains) is
+# sent by Django on HTTPS requests; preload is not requested.
+SILENCED_SYSTEM_CHECKS = ["security.W008", "security.W021"]

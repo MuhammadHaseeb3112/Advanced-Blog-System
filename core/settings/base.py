@@ -3,6 +3,8 @@ import environ
 import os
 from datetime import timedelta
 
+from django.utils.csp import CSP
+
 
 # =========================
 # BASE DIRECTORY
@@ -64,6 +66,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'django.contrib.sites',
+    'django.contrib.sitemaps',
 
     # Third Party Apps
 
@@ -96,6 +99,9 @@ INSTALLED_APPS = [
     'drf_yasg',
     'drf_spectacular',
 
+    # Login rate limiting (keep last)
+    'axes',
+
 ]
 
 
@@ -108,6 +114,9 @@ SITE_ID = 1
 # =========================
 
 AUTHENTICATION_BACKENDS = [
+
+    # django-axes must be first: it refuses logins that are locked out.
+    'axes.backends.AxesStandaloneBackend',
 
     'django.contrib.auth.backends.ModelBackend',
 
@@ -128,6 +137,10 @@ MIDDLEWARE = [
 
     'django.middleware.security.SecurityMiddleware',
 
+    'django.middleware.csp.ContentSecurityPolicyMiddleware',
+
+    'core.middleware.PermissionsPolicyMiddleware',
+
     'whitenoise.middleware.WhiteNoiseMiddleware',
 
     'corsheaders.middleware.CorsMiddleware',
@@ -146,6 +159,9 @@ MIDDLEWARE = [
 
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
     'core.demo.DemoModeMiddleware',
+
+    # django-axes must be last.
+    'axes.middleware.AxesMiddleware',
     
     
 ]
@@ -179,6 +195,8 @@ TEMPLATES = [
                 'django.template.context_processors.debug',
 
                 'django.template.context_processors.request',
+
+                'django.template.context_processors.csp',
 
                 'django.contrib.auth.context_processors.auth',
 
@@ -579,6 +597,74 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = 'DENY'
 
 
+# =====================================
+# CONTENT SECURITY POLICY (Django 6 built-in)
+# =====================================
+
+# Inline <script> tags carry nonce="{{ csp_nonce }}". Inline styles are
+# still allowed because the templates use many style blocks and attributes.
+SECURE_CSP = {
+    'default-src': [CSP.SELF],
+    'script-src': [CSP.SELF, CSP.NONCE, 'https://cdn.jsdelivr.net'],
+    'style-src': [CSP.SELF, CSP.UNSAFE_INLINE, 'https://fonts.googleapis.com'],
+    'font-src': [CSP.SELF, 'https://fonts.gstatic.com', 'data:'],
+    'img-src': [CSP.SELF, 'data:', 'blob:', 'https:'],
+    # 'self' also covers same-host ws:// and wss:// (live likes/comments).
+    'connect-src': [CSP.SELF],
+    'object-src': [CSP.NONE],
+    'base-uri': [CSP.SELF],
+    'frame-ancestors': [CSP.NONE],
+    # Google and GitHub sign-in redirect the login form to their sites.
+    'form-action': [CSP.SELF, 'https://accounts.google.com', 'https://github.com'],
+}
+
+# Swagger UI and ReDoc (staff only) need their CDN scripts and inline setup.
+API_DOCS_CSP = {
+    **SECURE_CSP,
+    'script-src': [CSP.SELF, CSP.UNSAFE_INLINE, 'https://cdn.jsdelivr.net'],
+    'style-src': [CSP.SELF, CSP.UNSAFE_INLINE, 'https://cdn.jsdelivr.net', 'https://fonts.googleapis.com'],
+    'worker-src': [CSP.SELF, 'blob:'],
+}
+
+
+# =====================================
+# PERMISSIONS POLICY (core/middleware.py)
+# =====================================
+
+PERMISSIONS_POLICY = {
+    'accelerometer': [],
+    'autoplay': [],
+    'camera': [],
+    'display-capture': [],
+    'geolocation': [],
+    'gyroscope': [],
+    'magnetometer': [],
+    'microphone': [],
+    'payment': [],
+    'usb': [],
+    'fullscreen': ['self'],
+    'clipboard-write': ['self'],
+}
+
+
+# =====================================
+# LOGIN RATE LIMITING (django-axes)
+# =====================================
+
+# 5 wrong passwords lock that account for 15 minutes, but only from the IP
+# that made them, so nobody can lock the shared demo accounts for everyone.
+# Covers /accounts/login/, /admin/login/ and /api/token/.
+AXES_FAILURE_LIMIT = 5
+AXES_COOLOFF_TIME = timedelta(minutes=15)
+AXES_LOCKOUT_PARAMETERS = [['username', 'ip_address']]
+AXES_RESET_ON_SUCCESS = True
+AXES_USERNAME_CALLABLE = 'core.security.axes_username'
+AXES_CLIENT_IP_CALLABLE = 'core.security.client_ip'
+# Set True in production, where a reverse proxy sits in front of Django.
+TRUST_X_FORWARDED_FOR = False
+AXES_LOCKOUT_TEMPLATE = 'accounts/locked_out.html'
+
+
 
 
 
@@ -596,4 +682,12 @@ SPECTACULAR_SETTINGS = {
 
     'SERVE_INCLUDE_SCHEMA': False,
 
-}
+    # The schema, Swagger UI and ReDoc are for staff only.
+    'SERVE_PUBLIC': False,
+    'SERVE_PERMISSIONS': ['rest_framework.permissions.IsAdminUser'],
+    'SERVE_AUTHENTICATION': [
+        'rest_framework.authentication.SessionAuthentication',
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
+    ],
+
+}

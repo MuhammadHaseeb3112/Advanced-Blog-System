@@ -21,8 +21,9 @@
 - **Accounts.** Email sign-up with verification, login by email, password reset, Google and GitHub login (django-allauth), and three roles: admin, author and reader.
 - **REST API.** Django REST Framework with JWT (rotating refresh tokens, blacklisted on logout), filtering, search, pagination, throttling and Swagger/ReDoc docs.
 - **Privacy by default.** Drafts and scheduled posts are visible only to their author and to admins, on the website and in the API.
+- **Security hardening.** Login rate limiting with django-axes (website, admin and JWT login), a nonce-based Content-Security-Policy, HSTS with includeSubDomains, a Permissions-Policy, and staff-only API docs.
 - **Analytics dashboard.** Admins see platform totals, a top-categories chart and trending posts, precomputed hourly by Celery and cached in Redis.
-- **Tested.** 84 tests cover models, views, the API, permissions, Celery tasks and WebSockets, and run on PostgreSQL in GitHub Actions on every push.
+- **Tested.** 98 tests cover models, views, the API, permissions, Celery tasks and WebSockets, and run on PostgreSQL in GitHub Actions on every push.
 
 ## Screenshots
 
@@ -98,7 +99,9 @@ Google and GitHub login buttons appear once you add the matching *Social applica
 | `/api/blogs/trending/` · `/most_viewed/` · `/featured/` | Ranked post lists |
 | `/api/comments/` · `/api/categories/` · `/api/tags/` · `/api/notifications/` | Related resources |
 | `/api/dashboard/` · `/api/analytics/` | Author statistics |
-| `/api/docs/` · `/api/redoc/` | Interactive documentation |
+| `/api/docs/` · `/api/redoc/` · `/api/schema/` | Interactive documentation (staff only; on the live demo, sign in as the demo **Admin**) |
+| `/health/` | Health check (database and Redis), used by Docker and the deploy script |
+| `/robots.txt` · `/sitemap.xml` | Crawler rules and a sitemap of every published post |
 
 ## Tests
 

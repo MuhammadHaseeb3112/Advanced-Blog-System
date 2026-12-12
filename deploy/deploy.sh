@@ -29,7 +29,7 @@ DOMAIN="$(grep -E '^ALLOWED_HOSTS=' "$ENV_FILE" | tail -n1 | cut -d= -f2- | tr -
 
 COMPOSE=(docker compose -p blog -f deploy/compose.prod.yml --env-file "$ENV_FILE")
 SERVICE="blog-web"
-HEALTH_PATH="/accounts/login/"
+HEALTH_PATH="/health/"
 
 log() { echo "[deploy $(date +%H:%M:%S)] $*"; }
 

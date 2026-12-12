@@ -1,4 +1,6 @@
+from django.conf import settings
 from django.urls import path, include
+from django.views.decorators.csp import csp_override
 
 
 from rest_framework.routers import DefaultRouter
@@ -55,6 +57,8 @@ from drf_spectacular.views import (
 )
 
 from rest_framework import permissions
+from rest_framework.authentication import SessionAuthentication
+from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from drf_yasg.views import get_schema_view
 
@@ -73,11 +77,19 @@ schema_view = get_schema_view(
 
     ),
 
-    public=True,
+    # Staff only, like the drf-spectacular docs (SPECTACULAR_SETTINGS).
+    public=False,
 
-    permission_classes=[permissions.AllowAny],
+    permission_classes=[permissions.IsAdminUser],
+
+    authentication_classes=[SessionAuthentication, JWTAuthentication],
 
 )
+
+
+def docs_view(view):
+    """API docs pages load Swagger/ReDoc from a CDN with inline setup code."""
+    return csp_override(settings.API_DOCS_CSP)(view)
 
 
 # =========================================
@@ -249,10 +261,10 @@ urlpatterns = [
 
         'swagger/',
 
-        schema_view.with_ui(
+        docs_view(schema_view.with_ui(
             'swagger',
             cache_timeout=0
-        ),
+        )),
 
         name='schema-swagger-ui'
 
@@ -271,17 +283,17 @@ urlpatterns = [
 
     path(
         'api/schema/swagger-ui/',
-        SpectacularSwaggerView.as_view(
+        docs_view(SpectacularSwaggerView.as_view(
             url_name='schema'
-        ),
+        )),
         name='swagger-ui'
     ),
 
     path(
         'api/schema/redoc/',
-        SpectacularRedocView.as_view(
+        docs_view(SpectacularRedocView.as_view(
             url_name='schema'
-        ),
+        )),
         name='redoc'
     ),
 
@@ -293,13 +305,13 @@ path(
 
 path(
     "docs/",
-    SpectacularSwaggerView.as_view(url_name="schema"),
+    docs_view(SpectacularSwaggerView.as_view(url_name="schema")),
     name="swagger-ui"
 ),
 
 path(
     "redoc/",
-    SpectacularRedocView.as_view(url_name="schema"),
+    docs_view(SpectacularRedocView.as_view(url_name="schema")),
     name="redoc"
 ),
 
@@ -314,4 +326,4 @@ path(
 
 
 
-]
+]

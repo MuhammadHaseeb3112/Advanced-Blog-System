@@ -106,3 +106,67 @@ def icon(name, size=18):
         f'stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" '
         f'aria-hidden="true">{ICONS[name]}</svg>'
     )
+
+
+# =========================================
+# SEO: canonical URL and Article JSON-LD
+# =========================================
+
+_JSON_SCRIPT_ESCAPES = {ord(">"): "\\u003E", ord("<"): "\\u003C", ord("&"): "\\u0026"}
+
+
+@register.simple_tag(takes_context=True)
+def post_canonical_url(context, post):
+    """Absolute URL of a post without query string, for rel=canonical."""
+    from django.urls import reverse
+
+    path = reverse("blog_detail", kwargs={"slug": post.slug})
+    request = context.get("request")
+    return request.build_absolute_uri(path) if request else path
+
+
+@register.simple_tag(takes_context=True)
+def article_json_ld(context, post):
+    """<script type="application/ld+json"> with schema.org Article data."""
+    import json
+
+    from django.templatetags.static import static
+    from django.utils.html import strip_tags
+    from django.utils.text import Truncator
+
+    request = context.get("request")
+
+    def absolute(path):
+        return request.build_absolute_uri(path) if request else path
+
+    url = post_canonical_url(context, post)
+    description = post.short_description or Truncator(strip_tags(post.content)).chars(200)
+    image = post.featured_image.url if post.featured_image else static("brand/og-default.jpg")
+    published = post.publish_at or post.created_at
+
+    data = {
+        "@context": "https://schema.org",
+        "@type": "Article",
+        "headline": post.title[:110],
+        "description": description,
+        "image": [absolute(image)],
+        "datePublished": published.isoformat(),
+        "dateModified": (post.updated_at or published).isoformat(),
+        "author": {"@type": "Person", "name": display_name(post.author)},
+        "publisher": {
+            "@type": "Organization",
+            "name": "MHBlogs",
+            "logo": {"@type": "ImageObject", "url": absolute(static("brand/apple-touch-icon.png"))},
+        },
+        "mainEntityOfPage": {"@type": "WebPage", "@id": url},
+        "url": url,
+        "wordCount": len(post.content.split()),
+    }
+    if post.category_id:
+        data["articleSection"] = post.category.name
+    keywords = [tag.name for tag in post.tags.all()]
+    if keywords:
+        data["keywords"] = ", ".join(keywords)
+
+    payload = json.dumps(data, ensure_ascii=False).translate(_JSON_SCRIPT_ESCAPES)
+    return mark_safe(f'<script type="application/ld+json">{payload}</script>')

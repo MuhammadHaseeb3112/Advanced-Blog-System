@@ -24,6 +24,8 @@
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
     <meta name="twitter:card" content="summary_large_image">
+    {% block canonical %}{% endblock %}
+    {% block structured_data %}{% endblock %}
 
     <!-- GOOGLE FONT -->
 
@@ -31,8 +33,18 @@
 
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 
-    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
-        onload="this.onload=null;this.rel='stylesheet'">
+    <link id="font-inter" rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+    <script nonce="{{ csp_nonce }}">
+        (function () {
+            var link = document.getElementById('font-inter');
+            function apply() { link.rel = 'stylesheet'; }
+            if (link.relList && link.relList.supports && link.relList.supports('preload')) {
+                link.addEventListener('load', apply, { once: true });
+            } else {
+                apply();
+            }
+        })();
+    </script>
     <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"></noscript>
 
     <style>
@@ -965,7 +977,7 @@
 
    {% if blog %}
 
-<script>
+<script nonce="{{ csp_nonce }}">
 
     // =====================================
     // WEBSOCKET PROTOCOL
@@ -1210,4 +1222,4 @@
 <script src="{% static 'js/ui.js' %}" defer></script>
 </body>
 
-</html>
+</html>

@@ -14,10 +14,18 @@ def cached_media(request, path, document_root=None):
 from django.conf import settings
 from django.conf.urls.static import static
 
+from .health import health
+from .seo import robots_txt, sitemap_xml
 from .views import home
 
 
 urlpatterns = [
+
+    path('health/', health, name='health'),
+
+    path('robots.txt', robots_txt, name='robots_txt'),
+
+    path('sitemap.xml', sitemap_xml, name='sitemap'),
 
     path(
         'favicon.ico',
